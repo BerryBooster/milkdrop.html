@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Milkdrop WebGL Visualization</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        body {
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Courier New', monospace;
+        }
+        canvas {
+            display: block;
+            cursor: crosshair;
+        }
+        .info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 14px;
+            pointer-events: none;
+            text-shadow: 0 0 10px rgba(0, 0, 0, 0.9);
+            line-height: 1.6;
+        }
+        .info strong {
+            color: #4af;
+        }
+    </style>
+</head>
+<body>
+    <div class="info">
+        <strong>WebGL Milkdrop</strong><br>
+        Move mouse to interact<br>
+        Click to change preset<br>
+        Space to toggle trails<br>
+        1-5: Select preset directly
+    </div>
+    <canvas id="glcanvas"></canvas>
+
+    <script id="vertex-shader" type="x-shader/x-vertex">
+        attribute vec2 a_position;
+        varying vec2 v_texCoord;
+        
+        void main() {
+            gl_Position = vec4(a_position, 0.0, 1.0);
+            v_texCoord = a_position * 0.5 + 0.5;
+        }
+    </script>
+
+    <script id="fragment-shader" type="x-shader/x-fragment">
+        precision highp float;
+        
+        uniform float u_time;
+        uniform vec2 u_resolution;
+        uniform vec2 u_mouse;
+        uniform int u_preset;
+        
+        varying vec2 v_texCoord;
+        
+        // Noise function
+        float random(vec2 st) {
+            return fract(sin(dot(st.xy, vec2(12.9898,78.233))) * 43758.5453123);
+        }
+        
+        float noise(vec2 st) {
+            vec2 i = floor(st);
+            vec2 f = fract(st);
+            float a = random(i);
+            float b = random(i + vec2(1.0, 0.0));
+            float c = random(i + vec2(0.0, 1.0));
+            float d = random(i + vec2(1.0, 1.0));
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(a, b, u.x) + (c - a)* u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+        }
+        
+        // FBM (Fractal Brownian Motion)
+        float fbm(vec2 st) {
+            float value = 0.0;
+            float amplitude = 0.5;
+            for (int i = 0; i < 6; i++) {
+                value += amplitude * noise(st);
+                st *= 2.0;
+                amplitude *= 0.5;
+            }
+            return value;
+        }
+        
+        // Plasma effect
+        vec3 plasma() {
+            vec2 uv = v_texCoord;
+            vec2 p = (uv - 0.5) * 2.0;
+            p.x *= u_resolution.x / u_resolution.y;
+            
+            float t = u_time * 0.5;
+            
+            float v = sin(p.x * 10.0 + t);
+            v += sin(p.y * 10.0 + t);
+            v += sin((p.x + p.y) * 10.0 + t);
+            v += sin(length(p) * 10.0 + t);
+            
+            vec2 mouse = u_mouse / u_resolution;
+            float mouseDist = length(p - (mouse - 0.5) * 2.0);
+            v += sin(mouseDist * 15.0 - t * 3.0) * 0.5;
+            
+            v *= 0.5;
+            
+            vec3 color;
+            color.r = sin(v * 3.14159 + t);
+            color.g = sin(v * 3.14159 + t + 2.0);
+            color.b = sin(v * 3.14159 + t + 4.0);
+            
+            return color * 0.5 + 0.5;
+        }
+        
+        // Spiral tunnel
+        vec3 spiral() {
+            vec2 uv = v_texCoord;
+            vec2 p = (uv - 0.5) * 2.0;
+            p.x *= u_resolution.x / u_resolution.y;
+            
+            vec2 mouse = (u_mouse / u_resolution - 0.5) * 2.0;
+            p -= mouse * 0.3;
+            
+            float r = length(p);
+            float a = atan(p.y, p.x);
+            
+            float t = u_time * 0.3;
+            
+            float spiral = sin(a * 5.0 + r * 10.0 - t * 5.0);
+            float tunnel = 1.0 / (r + 0.1);
+            
+            float pattern = spiral * tunnel;
+            pattern += sin(r * 20.0 - t * 3.0) * 0.3;
+            
+            float hue = a / 6.28318 + t * 0.2;
+            vec3 color;
+            color.r = sin(hue * 6.28318) * 0.5 + 0.5;
+            color.g = sin(hue * 6.28318 + 2.0) * 0.5 + 0.5;
+            color.b = sin(hue * 6.28318 + 4.0) * 0.5 + 0.5;
+            
+            return color * pattern;
+        }
+        
+        // Fractal waves
+        vec3 fractalWaves() {
+            vec2 uv = v_texCoord;
+            vec2 p = (uv - 0.5) * 2.0;
+            p.x *= u_resolution.x / u_resolution.y;
+            
+            vec2 mouse = (u_mouse / u_resolution - 0.5) * 2.0;
+            
+            float t = u_time * 0.4;
+            
+            float wave = 0.0;
+            for (float i = 1.0; i < 5.0; i++) {
+                float freq = i * 2.0;
+                wave += sin(p.x * freq + t + mouse.x * 2.0) * 
+                        cos(p.y * freq + t * 0.7 + mouse.y * 2.0) / i;
+            }
+            
+            float fbmVal = fbm(p * 3.0 + vec2(t * 0.5, t * 0.3));
+            wave += fbmVal * 0.5;
+            
+            vec3 color;
+            color.r = sin(wave * 2.0 + t) * 0.5 + 0.5;
+            color.g = sin(wave * 2.0 + t + 2.0) * 0.5 + 0.5;
+            color.b = sin(wave * 2.0 + t + 4.0) * 0.5 + 0.5;
+            
+            return color;
+        }
+        
+        // Kaleidoscope
+        vec3 kaleidoscope() {
+            vec2 uv = v_texCoord;
+            vec2 p = (uv - 0.5) * 2.0;
+            p.x *= u_resolution.x / u_resolution.y;
+            
+            vec2 mouse = (u_mouse / u_resolution - 0.5) * 2.0;
+            p += mouse * 0.2;
+            
+            float t = u_time * 0.3;
+            
+            float r = length(p);
+            float a = atan(p.y, p.x);
+            
+            float segments = 8.0;
+            a = mod(a, 6.28318 / segments);
+            a = abs(a - 3.14159 / segments);
+            
+            vec2 kp = vec2(cos(a), sin(a)) * r;
+            
+            float pattern = sin(kp.x * 10.0 + t) * cos(kp.y * 10.0 + t * 0.7);
+            pattern += sin(r * 20.0 - t * 2.0) * 0.5;
+            
+            float hue = pattern + t * 0.3;
+            vec3 color;
+            color.r = sin(hue * 3.0) * 0.5 + 0.5;
+            color.g = sin(hue * 3.0 + 2.0) * 0.5 + 0.5;
+            color.b = sin(hue * 3.0 + 4.0) * 0.5 + 0.5;
+            
+            return color * (1.0 - r * 0.5);
+        }
+        
+        // Ripple effect
+        vec3 ripples() {
+            vec2 uv = v_texCoord;
+            vec2 p = (uv - 0.5) * 2.0;
+            p.x *= u_resolution.x / u_resolution.y;
+            
+            vec2 mouse = (u_mouse / u_resolution - 0.5) * 2.0;
+            
+            float t = u_time * 0.5;
+            
+            float ripple = 0.0;
+            
+            // Multiple ripple sources
+            for (float i = 0.0; i < 5.0; i++) {
+                vec2 center = vec2(
+                    sin(t * 0.5 + i * 2.0) * 0.5,
+                    cos(t * 0.7 + i * 2.5) * 0.5
+                );
+                
+                float dist = length(p - center);
+                ripple += sin(dist * 20.0 - t * 5.0 + i) / (dist * 5.0 + 1.0);
+            }
+            
+            // Mouse interaction
+            float mouseDist = length(p - mouse);
+            ripple += sin(mouseDist * 15.0 - t * 6.0) / (mouseDist * 3.0 + 1.0);
+            
+            vec3 color;
+            color.r = sin(ripple * 2.0 + t) * 0.5 + 0.5;
+            color.g = sin(ripple * 2.0 + t + 2.0) * 0.5 + 0.5;
+            color.b = sin(ripple * 2.0 + t + 4.0) * 0.5 + 0.5;
+            
+            return color;
+        }
+        
+        void main() {
+            vec3 color;
+            
+            if (u_preset == 0) {
+                color = plasma();
+            } else if (u_preset == 1) {
+                color = spiral();
+            } else if (u_preset == 2) {
+                color = fractalWaves();
+            } else if (u_preset == 3) {
+                color = kaleidoscope();
+            } else {
+                color = ripples();
+            }
+            
+            // Vignette effect
+            vec2 uv = v_texCoord;
+            float vignette = 1.0 - length((uv - 0.5) * 1.2);
+            vignette = smoothstep(0.0, 1.0, vignette);
+            color *= vignette;
+            
+            // Slight glow
+            color = pow(color, vec3(0.9));
+            
+            gl_FragColor = vec4(color, 1.0);
+        }
+    </script>
+
+    <script>
+        const canvas = document.getElementById('glcanvas');
+        const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+        
+        if (!gl) {
+            alert('WebGL not supported in your browser');
+            throw new Error('WebGL not supported');
+        }
+        
+        // Set canvas size
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+        
+        // Compile shader
+        function compileShader(source, type) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+        
+        // Create program
+        function createProgram(vertexSource, fragmentSource) {
+            const vertexShader = compileShader(vertexSource, gl.VERTEX_SHADER);
+            const fragmentShader = compileShader(fragmentSource, gl.FRAGMENT_SHADER);
+            
+            const program = gl.createProgram();
+            gl.attachShader(program, vertexShader);
+            gl.attachShader(program, fragmentShader);
+            gl.linkProgram(program);
+            
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                console.error('Program link error:', gl.getProgramInfoLog(program));
+                return null;
+            }
+            return program;
+        }
+        
+        // Get shader sources
+        const vertexSource = document.getElementById('vertex-shader').textContent;
+        const fragmentSource = document.getElementById('fragment-shader').textContent;
+        
+        // Create program
+        const program = createProgram(vertexSource, fragmentSource);
+        gl.useProgram(program);
+        
+        // Create buffer for full-screen quad
+        const positions = new Float32Array([
+            -1, -1,
+             1, -1,
+            -1,  1,
+             1,  1
+        ]);
+        
+        const positionBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+        
+        // Get attribute and uniform locations
+        const positionLocation = gl.getAttribLocation(program, 'a_position');
+        const timeLocation = gl.getUniformLocation(program, 'u_time');
+        const resolutionLocation = gl.getUniformLocation(program, 'u_resolution');
+        const mouseLocation = gl.getUniformLocation(program, 'u_mouse');
+        const presetLocation = gl.getUniformLocation(program, 'u_preset');
+        
+        gl.enableVertexAttribArray(positionLocation);
+        gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+        
+        // State
+        let startTime = Date.now();
+        let mouseX = canvas.width / 2;
+        let mouseY = canvas.height / 2;
+        let preset = 0;
+        let smoothMouseX = mouseX;
+        let smoothMouseY = mouseY;
+        
+        // Event listeners
+        canvas.addEventListener('mousemove', (e) => {
+            mouseX = e.clientX;
+            mouseY = canvas.height - e.clientY; // Flip Y coordinate
+        });
+        
+        canvas.addEventListener('click', () => {
+            preset = (preset + 1) % 5;
+        });
+        
+        window.addEventListener('keydown', (e) => {
+            if (e.key >= '1' && e.key <= '5') {
+                preset = parseInt(e.key) - 1;
+            }
+        });
+        
+        // Render loop
+        function render() {
+            const time = (Date.now() - startTime) / 1000;
+            
+            // Smooth mouse movement
+            smoothMouseX += (mouseX - smoothMouseX) * 0.1;
+            smoothMouseY += (mouseY - smoothMouseY) * 0.1;
+            
+            // Set uniforms
+            gl.uniform1f(timeLocation, time);
+            gl.uniform2f(resolutionLocation, canvas.width, canvas.height);
+            gl.uniform2f(mouseLocation, smoothMouseX, smoothMouseY);
+            gl.uniform1i(presetLocation, preset);
+            
+            // Draw
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            
+            requestAnimationFrame(render);
+        }
+        
+        render();
+    </script>
+</body>
+</html>
